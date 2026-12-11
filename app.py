@@ -138,16 +138,19 @@ try:
     st.divider()
 
     st.header("🔍 Check Your News")
-
-  if "news_input" not in st.session_state:
-    st.session_state.news_input = ""
-
-news = st.text_area(
+    news = st.text_area(
     "Enter News Article Here:",
     height=200,
     placeholder="Paste a complete news article here...",
     key="news_input"
 )
+if news.strip():
+    st.subheader("📝 Your Entered News")
+    st.info(news)
+  if "news_input" not in st.session_state:
+    st.session_state.news_input = ""
+
+
     if st.button("🚀 PREDICT NEWS"):
 
         if len(news.strip()) < 30:
