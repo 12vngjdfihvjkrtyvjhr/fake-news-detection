@@ -139,12 +139,15 @@ try:
 
     st.header("🔍 Check Your News")
 
-    news = st.text_area(
-        "Enter News Article Here:",
-        height=200,
-        placeholder="Paste a complete news article here..."
-    )
+  if "news_input" not in st.session_state:
+    st.session_state.news_input = ""
 
+news = st.text_area(
+    "Enter News Article Here:",
+    height=200,
+    placeholder="Paste a complete news article here...",
+    key="news_input"
+)
     if st.button("🚀 PREDICT NEWS"):
 
         if len(news.strip()) < 30:
