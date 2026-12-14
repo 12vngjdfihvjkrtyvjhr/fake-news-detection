@@ -115,11 +115,15 @@ def normalize_label(value):
         return 1
 
     return None
-    def read_news_file(file, filename):
+  def read_news_file(file, filename):
     if isinstance(file, pd.DataFrame):
         df = file.copy()
     else:
         df = pd.read_csv(file)
+   df.columns = [
+        str(c).strip().lower()
+        for c in df.columns
+    ]
 
     df.columns = [
         str(c).strip().lower()
