@@ -104,7 +104,6 @@ def clean_text(text):
 # =====================================================
 # DATASET LOADING
 # =====================================================
-
 def normalize_label(value):
     value = str(value).strip().lower()
 
@@ -115,7 +114,7 @@ def normalize_label(value):
         return 1
 
     return None
-  def read_news_file(file, filename):
+def read_news_file(file, filename):
     if isinstance(file, pd.DataFrame):
         df = file.copy()
     else:
