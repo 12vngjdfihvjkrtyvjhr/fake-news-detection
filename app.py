@@ -1,72 +1,347 @@
 import streamlit as st
 import pandas as pd
+import numpy as np
+import requests
 import re
+import hashlib
 from urllib.parse import quote_plus
 from datetime import datetime
-import requests
 
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import Pipeline
+from sklearn.metrics import (
+    accuracy_score,
+    precision_score,
+    recall_score,
+    f1_score,
+    confusion_matrix,
+    classification_report
+)
 
-# ---------------- PAGE CONFIG ----------------
+# =====================================================
+# PAGE CONFIGURATION
+# =====================================================
 
 st.set_page_config(
-    page_title="AI Fake News Detector",
+    page_title="AI Fake News Detector 2.0",
     page_icon="📰",
     layout="wide"
 )
 
-# ---------------- CUSTOM DESIGN ----------------
+# =====================================================
+# DESIGN
+# =====================================================
 
 st.markdown("""
 <style>
 .stApp {
-    background-color: #101827;
-    color: white;
+    background: #101827;
+    color: #ffffff;
 }
-h1, h2, h3 {
-    color: #60A5FA !important;
-}
-.stButton button {
-    background-color: #2563EB;
-    color: white;
-    border-radius: 10px;
-    width: 100%;
-    padding: 12px;
+.main-title {
+    text-align: center;
+    color: #60A5FA;
+    font-size: 42px;
     font-weight: bold;
 }
-.result-card {
-    background: #1E293B;
+.subtitle {
+    text-align: center;
+    color: #CBD5E1;
+    font-size: 16px;
+}
+.result-box {
     padding: 20px;
-    border-radius: 15px;
-    border: 1px solid #334155;
+    border-radius: 12px;
+    font-size: 23px;
+    font-weight: bold;
+    text-align: center;
+}
+.real-box {
+    background: #064E3B;
+    color: #A7F3D0;
+}
+.fake-box {
+    background: #7F1D1D;
+    color: #FECACA;
+}
+.unknown-box {
+    background: #713F12;
+    color: #FDE68A;
 }
 </style>
 """, unsafe_allow_html=True)
 
-# ---------------- HEADER ----------------
+# =====================================================
+# HEADER
+# =====================================================
 
-st.title("📰 AI Fake News Detection System")
+st.markdown(
+    '<div class="main-title">📰 AI FAKE NEWS DETECTOR 2.0</div>',
+    unsafe_allow_html=True
+)
 
-st.subheader("Class 12 Artificial Intelligence Capstone Project")
-
-st.write(
-    "An AI-powered system that analyses news articles "
-    "using Machine Learning."
+st.markdown(
+    '<div class="subtitle">Machine Learning + Google Fact Checking</div>',
+    unsafe_allow_html=True
 )
 
 st.divider()
 
-# ---------------- TRAIN AI MODEL ----------------
-def google_fact_check(news):
+# =====================================================
+# TEXT CLEANING
+# =====================================================
 
-    api_key = st.secrets.get(
-        "GOOGLE_FACTCHECK_API_KEY", ""
+def clean_text(text):
+    text = str(text).lower()
+    text = re.sub(r"http\S+|www\S+", " ", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    return text.strip()
+
+
+# =====================================================
+# DATASET LOADING
+# =====================================================
+
+def normalize_label(value):
+    value = str(value).strip().lower()
+
+    if value in ["fake", "false", "0", "untrue"]:
+        return 0
+
+    if value in ["real", "true", "1", "genuine"]:
+        return 1
+
+    return None
+
+
+def read_news_file(file, filename):
+    df = pd.read_csv(file)
+
+    df.columns = [
+        str(c).strip().lower()
+        for c in df.columns
+    ]
+
+    # Existing ISOT dataset:
+    # Fake.csv = FAKE
+    # True.csv = REAL
+
+    name = filename.lower()
+
+    if "fake" in name:
+        df["label"] = 0
+
+    elif "true" in name or "real" in name:
+        df["label"] = 1
+
+    else:
+        label_column = next(
+            (
+                c for c in ["label", "class", "target"]
+                if c in df.columns
+            ),
+            None
+        )
+
+        if label_column is None:
+            return pd.DataFrame()
+
+        df["label"] = df[label_column].apply(
+            normalize_label
+        )
+
+    if "title" not in df.columns:
+        df["title"] = ""
+
+    if "text" not in df.columns:
+        possible = [
+            c for c in df.columns
+            if c in ["article", "content", "news", "body"]
+        ]
+
+        df["text"] = (
+            df[possible[0]]
+            if possible else ""
+        )
+
+    df["title"] = df["title"].fillna("").astype(str)
+    df["text"] = df["text"].fillna("").astype(str)
+
+    # Do not use subject/date as model features.
+    # They can create dataset shortcuts.
+
+    df["content"] = (
+        df["title"] + " " + df["text"]
+    ).apply(clean_text)
+
+    df = df[
+        df["label"].isin([0, 1])
+    ].copy()
+
+    df = df[
+        df["content"].str.split().str.len() >= 10
+    ]
+
+    return df[["content", "label"]]
+
+
+@st.cache_data(show_spinner=False)
+def load_dataset(uploaded_data):
+
+    frames = []
+
+    # Load existing repository files
+    for filename in ["Fake.csv", "True.csv"]:
+
+        try:
+            df = pd.read_csv(filename)
+            frames.append(
+                read_news_file(df, filename)
+            )
+
+        except FileNotFoundError:
+            pass
+
+        except Exception:
+            pass
+
+    # Load additional uploaded datasets
+    for filename, file_bytes in uploaded_data:
+
+        try:
+            from io import BytesIO
+
+            df = pd.read_csv(BytesIO(file_bytes))
+
+            frames.append(
+                read_news_file(df, filename)
+            )
+
+        except Exception:
+            st.warning(
+                f"Could not read dataset: {filename}"
+            )
+
+    if not frames:
+        return pd.DataFrame(
+            columns=["content", "label"]
+        )
+
+    data = pd.concat(
+        frames,
+        ignore_index=True
     )
 
+    data = data.dropna(
+        subset=["content", "label"]
+    )
+
+    # Remove exact duplicate articles
+    data = data.drop_duplicates(
+        subset=["content"]
+    )
+
+    data["label"] = data["label"].astype(int)
+
+    return data.reset_index(drop=True)
+
+
+# =====================================================
+# MACHINE LEARNING TRAINING
+# =====================================================
+
+@st.cache_resource(show_spinner="Training AI model...")
+def train_model(data):
+
+    X = data["content"]
+    y = data["label"]
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X,
+        y,
+        test_size=0.20,
+        random_state=42,
+        stratify=y
+    )
+
+    model = Pipeline([
+        (
+            "tfidf",
+            TfidfVectorizer(
+                stop_words="english",
+                ngram_range=(1, 2),
+                min_df=2,
+                max_df=0.98,
+                max_features=150000,
+                sublinear_tf=True
+            )
+        ),
+        (
+            "classifier",
+            LogisticRegression(
+                max_iter=1500,
+                class_weight="balanced",
+                C=2.0
+            )
+        )
+    ])
+
+    model.fit(X_train, y_train)
+
+    predictions = model.predict(X_test)
+
+    metrics = {
+        "accuracy": accuracy_score(
+            y_test, predictions
+        ),
+        "precision": precision_score(
+            y_test, predictions,
+            zero_division=0
+        ),
+        "recall": recall_score(
+            y_test, predictions,
+            zero_division=0
+        ),
+        "f1": f1_score(
+            y_test, predictions,
+            zero_division=0
+        ),
+        "confusion": confusion_matrix(
+            y_test, predictions
+        ),
+        "report": classification_report(
+            y_test,
+            predictions,
+            target_names=["FAKE", "REAL"],
+            zero_division=0
+        ),
+        "test_size": len(X_test)
+    }
+
+    return model, metrics
+
+
+# =====================================================
+# GOOGLE FACT CHECK API
+# =====================================================
+
+def get_api_key():
+
+    try:
+        return st.secrets.get(
+            "GOOGLE_FACT_CHECK_API_KEY", ""
+        )
+    except Exception:
+        return ""
+
+
+def google_fact_check(query, api_key):
+
     if not api_key:
-        return None, "Google API key is missing."
+        return None, "API key not configured."
 
     url = (
         "https://factchecktools.googleapis.com/"
@@ -74,272 +349,475 @@ def google_fact_check(news):
     )
 
     params = {
-        "query": news[:500],
+        "query": query[:250],
         "languageCode": "en",
-        "pageSize": 5,
+        "pageSize": 10,
         "key": api_key
     }
 
     try:
+
         response = requests.get(
             url,
             params=params,
-            timeout=15
+            timeout=20
         )
 
-        response.raise_for_status()
-        data = response.json()
-
-        claims = data.get("claims", [])
-
-        results = []
-
-        for claim in claims:
-            for review in claim.get("claimReview", []):
-
-                results.append({
-                    "claim": claim.get("text", ""),
-                    "rating": review.get(
-                        "textualRating", "Not specified"
-                    ),
-                    "publisher": review.get(
-                        "publisher", {}
-                    ).get("name", "Unknown"),
-                    "url": review.get("url", "")
-                })
-
-        return results, None
-
-    except requests.RequestException as error:
-        return None, str(error)
-
-@st.cache_resource
-def train_model():
-
-    fake = pd.read_csv("Fake.csv")
-    true = pd.read_csv("True.csv")
-
-    fake["label"] = 0
-    true["label"] = 1
-
-    data = pd.concat(
-        [fake, true],
-        ignore_index=True
-    )
-
-    # Prepare article text
-    title = (
-        data["title"].fillna("").astype(str)
-        if "title" in data.columns
-        else pd.Series("", index=data.index)
-    )
-
-    article = (
-        data["text"].fillna("").astype(str)
-        if "text" in data.columns
-        else pd.Series("", index=data.index)
-    )
-
-    data["combined_text"] = title + " " + article
-
-    data = data[
-        data["combined_text"].str.strip().ne("")
-    ]
-
-    model = Pipeline([
-        (
-            "tfidf",
-            TfidfVectorizer(
-                stop_words="english",
-                max_features=5000
+        if response.status_code != 200:
+            return None, (
+                f"Google API error: {response.status_code}. "
+                "Check your API key and API settings."
             )
-        ),
-        (
-            "classifier",
-            LogisticRegression(max_iter=1000)
+
+        return response.json(), None
+
+    except requests.exceptions.RequestException:
+        return None, "Could not connect to Google Fact Check."
+
+
+# =====================================================
+# SIDEBAR
+# =====================================================
+
+st.sidebar.title("⚙️ Project Settings")
+
+st.sidebar.info(
+    "AI Fake News Detector 2.0"
+)
+
+st.sidebar.markdown("### Dataset")
+
+uploaded_files = st.sidebar.file_uploader(
+    "Upload more news CSV datasets",
+    type=["csv"],
+    accept_multiple_files=True
+)
+
+uploaded_data = []
+
+for file in uploaded_files or []:
+    uploaded_data.append(
+        (file.name, file.getvalue())
+    )
+
+st.sidebar.markdown("---")
+
+st.sidebar.markdown("### Google Fact Check")
+
+api_key = get_api_key()
+
+if not api_key:
+    api_key = st.sidebar.text_input(
+        "Google API Key",
+        type="password",
+        help="You can also save this key in Streamlit Secrets."
+    )
+
+st.sidebar.markdown("---")
+
+st.sidebar.caption(
+    "Educational AI project | Class 12"
+)
+
+# =====================================================
+# LOAD DATA
+# =====================================================
+
+data = load_dataset(uploaded_data)
+
+if data.empty:
+    st.error(
+        "No valid dataset found. "
+        "Add Fake.csv and True.csv to your repository "
+        "or upload labelled CSV files."
+    )
+    st.stop()
+
+if data["label"].nunique() < 2:
+    st.error(
+        "Your dataset must contain both REAL and FAKE articles."
+    )
+    st.stop()
+
+# Dataset fingerprint for cache invalidation
+dataset_hash = hashlib.md5(
+    pd.util.hash_pandas_object(
+        data, index=True
+    ).values.tobytes()
+).hexdigest()
+
+# =====================================================
+# TRAIN MODEL
+# =====================================================
+
+with st.spinner("Preparing and training AI model..."):
+
+    model, metrics = train_model(
+        data
+    )
+
+st.success("AI model trained successfully!")
+
+# =====================================================
+# DASHBOARD
+# =====================================================
+
+st.subheader("📊 AI Model Dashboard")
+
+c1, c2, c3, c4 = st.columns(4)
+
+c1.metric(
+    "Total Articles",
+    f"{len(data):,}"
+)
+
+c2.metric(
+    "Fake Articles",
+    f"{(data['label'] == 0).sum():,}"
+)
+
+c3.metric(
+    "Real Articles",
+    f"{(data['label'] == 1).sum():,}"
+)
+
+c4.metric(
+    "Test Accuracy",
+    f"{metrics['accuracy'] * 100:.2f}%"
+)
+
+with st.expander("View complete model evaluation"):
+
+    a, b, c = st.columns(3)
+
+    a.metric(
+        "Precision",
+        f"{metrics['precision'] * 100:.2f}%"
+    )
+
+    b.metric(
+        "Recall",
+        f"{metrics['recall'] * 100:.2f}%"
+    )
+
+    c.metric(
+        "F1 Score",
+        f"{metrics['f1'] * 100:.2f}%"
+    )
+
+    st.write("Confusion Matrix")
+
+    st.dataframe(
+        pd.DataFrame(
+            metrics["confusion"],
+            index=["Actual FAKE", "Actual REAL"],
+            columns=["Predicted FAKE", "Predicted REAL"]
         )
-    ])
-
-    model.fit(
-        data["combined_text"],
-        data["label"]
     )
 
-    return model, len(data)
+    st.text("Classification Report")
+    st.code(metrics["report"])
 
 
-# ---------------- MODEL STATUS ----------------
+# =====================================================
+# NEWS PREDICTION
+# =====================================================
 
-try:
+st.divider()
 
-    model, total_articles = train_model()
+st.markdown(
+    '<div class="main-title">🔎 CHECK YOUR NEWS</div>',
+    unsafe_allow_html=True
+)
 
-    st.success("✅ AI Model Successfully Loaded!")
+st.write(
+    "Enter a headline and the full news article."
+)
 
-    col1, col2, col3 = st.columns(3)
+with st.form("news_form"):
 
-    col1.metric("Training Articles", f"{total_articles:,}")
-    col2.metric("Algorithm", "Logistic Regression")
-    col3.metric("Text Processing", "TF-IDF")
-
-    # ---------------- HISTORY STORAGE ----------------
-
-    if "history" not in st.session_state:
-        st.session_state.history = []
-
-    # ---------------- NEWS INPUT ----------------
-
-    st.divider()
-
-    st.header("🔍 Check Your News")
-
-    news = st.text_area(
-        "Enter News Article Here:",
-        height=200,
-        placeholder="Paste a complete news article here..."
+    headline = st.text_input(
+        "News Headline",
+        placeholder="Enter news headline..."
     )
 
-    if st.button("🚀 PREDICT NEWS"):
+    article = st.text_area(
+        "Enter News Article Here",
+        height=220,
+        placeholder="Paste the complete news article here..."
+    )
 
-        if len(news.strip()) < 30:
+    submitted = st.form_submit_button(
+        "🚀 PREDICT NEWS",
+        use_container_width=True
+    )
 
-            st.warning(
-                "Please enter a complete news article "
-                "with at least 30 characters."
-            )
 
-        else:
+if submitted:
 
-            prediction = model.predict([news])[0]
+    full_news = clean_text(
+        headline + " " + article
+    )
 
-            probabilities = model.predict_proba([news])[0]
+    if len(full_news.split()) < 5:
 
-            confidence = max(probabilities) * 100
-
-            if prediction == 1:
-
-                result = "REAL NEWS"
-                st.success("✅ Prediction: REAL NEWS")
-
-            else:
-
-                result = "FAKE NEWS"
-                st.error("⚠️ Prediction: FAKE NEWS")
-
-            # ---------------- CONFIDENCE SCORE ----------------
-
-            st.subheader("📊 Prediction Confidence")
-
-            st.progress(float(confidence / 100))
-
-            st.metric(
-                "Model Confidence",
-                f"{confidence:.2f}%"
-            )
-
-            st.caption(
-                "This is the model's confidence score, "
-                "not a verified probability that the news is true."
-            )
-
-            # ---------------- FACT CHECKING ----------------
-
-            st.divider()
-
-            st.subheader("🌐 Verify This News")
-
-            search_url = (
-                "https://www.google.com/search?q="
-                + quote_plus(news[:300] + " fact check")
-            )
-
-            st.markdown(
-                f"[🔎 Search for fact checks on Google]({search_url})"
-            )
-
-            st.markdown(
-                "[Visit Google Fact Check Explorer]"
-                "(https://toolbox.google.com/factcheck/explorer)"
-            )
-
-            st.info(
-                "Always verify important news using reliable "
-                "news sources and independent fact-checkers."
-            )
-
-            # ---------------- SAVE HISTORY ----------------
-
-            st.session_state.history.append({
-                "Time": datetime.now().strftime("%H:%M:%S"),
-                "News": news[:100],
-                "Prediction": result,
-                "Confidence": f"{confidence:.2f}%"
-            })
-
-    # ---------------- NEWS HISTORY ----------------
-
-    st.divider()
-
-    st.header("📚 News Prediction History")
-
-    if st.session_state.history:
-
-        history_df = pd.DataFrame(
-            st.session_state.history
+        st.warning(
+            "Please enter a complete news headline or article."
         )
-
-        st.dataframe(
-            history_df,
-            use_container_width=True,
-            hide_index=True
-        )
-
-        csv = history_df.to_csv(index=False).encode("utf-8")
-
-        st.download_button(
-            "⬇️ Download History CSV",
-            data=csv,
-            file_name="news_history.csv",
-            mime="text/csv"
-        )
-
-        if st.button("🗑️ Clear History"):
-            st.session_state.history = []
-            st.rerun()
 
     else:
 
-        st.info("No prediction history available yet.")
+        prediction = int(
+            model.predict([full_news])[0]
+        )
 
-    # ---------------- FOOTER ----------------
+        probabilities = model.predict_proba(
+            [full_news]
+        )[0]
 
-    st.divider()
+        confidence = float(
+            max(probabilities)
+        )
 
-    st.markdown("""
-    ### About This Project
+        if prediction == 1:
+            prediction_text = "REAL NEWS"
+            css_class = "real-box"
+        else:
+            prediction_text = "FAKE NEWS"
+            css_class = "fake-box"
 
-    **Project:** AI Fake News Detection System
+        st.markdown(
+            f'<div class="result-box {css_class}">'
+            f'AI Prediction: {prediction_text}'
+            f'</div>',
+            unsafe_allow_html=True
+        )
 
-    **Class:** 12 Artificial Intelligence
+        st.subheader("📊 Prediction Confidence")
 
-    **Technology:** Python, Streamlit, Pandas, Scikit-learn
+        st.progress(confidence)
 
-    **Machine Learning:** TF-IDF + Logistic Regression
+        st.metric(
+            "Model Confidence",
+            f"{confidence * 100:.2f}%"
+        )
 
-    **Purpose:** Educational news classification.
+        if confidence < 0.60:
 
-    ⚠️ This model can make mistakes. Its predictions
-    should not be treated as proof that a news article
-    is true or false.
-    """)
+            st.warning(
+                "The model is uncertain. "
+                "Do not treat this prediction as a verified fact."
+            )
 
-except FileNotFoundError:
+        st.info(
+            "This score represents the model's estimated "
+            "class probability, not the probability that "
+            "the article is factually true."
+        )
 
-    st.error(
-        "Dataset files not found. Please upload "
-        "Fake.csv and True.csv to your GitHub repository."
+        # Save history
+        if "history" not in st.session_state:
+            st.session_state.history = []
+
+        st.session_state.history.insert(
+            0,
+            {
+                "Date": datetime.now().strftime(
+                    "%Y-%m-%d %H:%M:%S"
+                ),
+                "Headline": headline,
+                "Prediction": prediction_text,
+                "Confidence": round(
+                    confidence * 100, 2
+                )
+            }
+        )
+
+        # =================================================
+        # GOOGLE FACT CHECK SEARCH
+        # =================================================
+
+        st.divider()
+
+        st.subheader(
+            "🌐 GOOGLE FACT CHECK RESULTS"
+        )
+
+        # Headline usually provides a better search query
+        search_query = (
+            headline.strip()
+            if headline.strip()
+            else " ".join(article.split()[:30])
+        )
+
+        if api_key:
+
+            with st.spinner(
+                "Searching Google's published fact-checks..."
+            ):
+
+                result, error = google_fact_check(
+                    search_query,
+                    api_key
+                )
+
+            if error:
+
+                st.warning(error)
+
+            elif result:
+
+                claims = result.get("claims", [])
+
+                if claims:
+
+                    st.success(
+                        f"Found {len(claims)} matching fact-check result(s)."
+                    )
+
+                    for claim in claims:
+
+                        claim_data = claim.get(
+                            "claim", {}
+                        )
+
+                        st.markdown("---")
+
+                        st.write(
+                            "**Claim:**",
+                            claim_data.get(
+                                "text", "Not available"
+                            )
+                        )
+
+                        st.write(
+                            "**Claimant:**",
+                            claim_data.get(
+                                "claimant", "Not available"
+                            )
+                        )
+
+                        reviews = claim.get(
+                            "claimReview", []
+                        )
+
+                        for review in reviews:
+
+                            publisher = review.get(
+                                "publisher", {}
+                            )
+
+                            st.write(
+                                "**Fact-check publisher:**",
+                                publisher.get(
+                                    "name", "Unknown"
+                                )
+                            )
+
+                            st.write(
+                                "**Rating:**",
+                                review.get(
+                                    "textualRating",
+                                    "Not available"
+                                )
+                            )
+
+                            st.write(
+                                "**Review date:**",
+                                review.get(
+                                    "reviewDate",
+                                    "Not available"
+                                )
+                            )
+
+                            review_url = review.get("url")
+
+                            if review_url:
+                                st.link_button(
+                                    "Read Original Fact Check",
+                                    review_url
+                                )
+
+                else:
+
+                    st.info(
+                        "No matching published fact-check "
+                        "was found. This does NOT mean the "
+                        "news is real."
+                    )
+
+        else:
+
+            st.warning(
+                "Add your Google Fact Check API key "
+                "to enable automatic fact-check results."
+            )
+
+        # Google Fact Check Explorer link
+        explorer_url = (
+            "https://toolbox.google.com/factcheck/explorer/search/"
+            + quote_plus(search_query)
+        )
+
+        st.link_button(
+            "🔍 Search Google Fact Check Explorer",
+            explorer_url
+        )
+
+
+# =====================================================
+# PREDICTION HISTORY
+# =====================================================
+
+st.divider()
+
+st.subheader("📚 NEWS PREDICTION HISTORY")
+
+history = st.session_state.get(
+    "history", []
+)
+
+if history:
+
+    history_df = pd.DataFrame(history)
+
+    st.dataframe(
+        history_df,
+        use_container_width=True
     )
 
-except Exception as e:
+    st.download_button(
+        "⬇️ Download Prediction History",
+        data=history_df.to_csv(
+            index=False
+        ).encode("utf-8"),
+        file_name="news_prediction_history.csv",
+        mime="text/csv"
+    )
 
-    st.error(f"An error occurred: {e}")
+    if st.button("Clear History"):
+        st.session_state.history = []
+        st.rerun()
+
+else:
+
+    st.info(
+        "Your prediction history will appear here."
+    )
+
+
+# =====================================================
+# FOOTER
+# =====================================================
+
+st.divider()
+
+st.caption(
+    "AI Fake News Detector 2.0 | "
+    "Machine Learning + Google Fact Check Tools API"
+)
+
+st.caption(
+    "Educational project. AI predictions are not "
+    "a substitute for independent fact-checking."
+)
