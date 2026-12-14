@@ -3,6 +3,7 @@ import pandas as pd
 import re
 from urllib.parse import quote_plus
 from datetime import datetime
+import requests
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -58,6 +59,59 @@ st.write(
 st.divider()
 
 # ---------------- TRAIN AI MODEL ----------------
+def google_fact_check(news):
+
+    api_key = st.secrets.get(
+        "GOOGLE_FACTCHECK_API_KEY", ""
+    )
+
+    if not api_key:
+        return None, "Google API key is missing."
+
+    url = (
+        "https://factchecktools.googleapis.com/"
+        "v1alpha1/claims:search"
+    )
+
+    params = {
+        "query": news[:500],
+        "languageCode": "en",
+        "pageSize": 5,
+        "key": api_key
+    }
+
+    try:
+        response = requests.get(
+            url,
+            params=params,
+            timeout=15
+        )
+
+        response.raise_for_status()
+        data = response.json()
+
+        claims = data.get("claims", [])
+
+        results = []
+
+        for claim in claims:
+            for review in claim.get("claimReview", []):
+
+                results.append({
+                    "claim": claim.get("text", ""),
+                    "rating": review.get(
+                        "textualRating", "Not specified"
+                    ),
+                    "publisher": review.get(
+                        "publisher", {}
+                    ).get("name", "Unknown"),
+                    "url": review.get("url", "")
+                })
+
+        return results, None
+
+    except requests.RequestException as error:
+        return None, str(error)
 
 @st.cache_resource
 def train_model():
