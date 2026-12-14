@@ -138,18 +138,12 @@ try:
     st.divider()
 
     st.header("🔍 Check Your News")
-    news = st.text_area(
-    "Enter News Article Here:",
-    height=200,
-    placeholder="Paste a complete news article here...",
-    key="news_input"
-)
-if news.strip():
-    st.subheader("📝 Your Entered News")
-    st.info(news)
-  if "news_input" not in st.session_state:
-    st.session_state.news_input = ""
 
+    news = st.text_area(
+        "Enter News Article Here:",
+        height=200,
+        placeholder="Paste a complete news article here..."
+    )
 
     if st.button("🚀 PREDICT NEWS"):
 
@@ -295,4 +289,3 @@ except FileNotFoundError:
 except Exception as e:
 
     st.error(f"An error occurred: {e}")
-
