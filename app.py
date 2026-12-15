@@ -194,19 +194,21 @@ def load_dataset(uploaded_data):
     frames = []
 
     # Load existing repository files
-    for filename in ["Fake.csv", "True.csv"]:
+from pathlib import Path
 
+base_dir = Path(__file__).resolve().parent
+
+for filename in ["Fake.csv", "True.csv"]:
+    file_path = base_dir / filename
+
+    if file_path.exists():
         try:
-            df = pd.read_csv(filename)
-            frames.append(
-                read_news_file(df, filename)
-            )
-
-        except FileNotFoundError:
-            pass
-
-        except Exception:
-            pass
+            df = pd.read_csv(file_path)
+            frames.append(read_news_file(df, filename))
+        except Exception as e:
+            st.warning(f"Error reading {filename}: {e}")
+    else:
+        st.warning(f"{filename} not found in repository.")
 
     # Load additional uploaded datasets
     for filename, file_bytes in uploaded_data:
