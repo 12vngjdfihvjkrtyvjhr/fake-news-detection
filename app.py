@@ -188,8 +188,60 @@ def read_news_file(file, filename):
     return df[["content", "label"]]
 
 
-@st.cache_data(show_spinner=False)
+    @st.cache_data(show_spinner=False)
 def load_dataset(uploaded_data):
+
+    from pathlib import Path
+    from io import BytesIO
+
+    frames = []
+
+    # Load repository datasets
+    base_dir = Path(__file__).resolve().parent
+
+    for filename in ["Fake.csv", "True.csv"]:
+        file_path = base_dir / filename
+
+        if file_path.exists():
+            try:
+                df = pd.read_csv(file_path)
+                frames.append(read_news_file(df, filename))
+            except Exception as e:
+                st.warning(f"Error reading {filename}: {e}")
+
+        else:
+            st.warning(f"{filename} not found in repository.")
+
+    # Load uploaded datasets
+    for filename, file_bytes in (uploaded_data or []):
+        try:
+            df = pd.read_csv(BytesIO(file_bytes))
+            frames.append(read_news_file(df, filename))
+        except Exception as e:
+            st.warning(f"Could not read dataset: {filename}: {e}")
+
+    # Check whether datasets were loaded
+    if not frames:
+        return pd.DataFrame(
+            columns=["content", "label"]
+        )
+
+    data = pd.concat(
+        frames,
+        ignore_index=True
+    )
+
+    data = data.dropna(
+        subset=["content", "label"]
+    )
+
+    data = data.drop_duplicates(
+        subset=["content"]
+    )
+
+    data["label"] = data["label"].astype(int)
+
+    return data.reset_index(drop=True)
 
     frames = []
 
