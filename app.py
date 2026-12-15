@@ -197,7 +197,8 @@ def load_dataset(uploaded_data):
 from pathlib import Path
 
 base_dir = Path(__file__).resolve().parent
-
+st.write("DEBUG - App directory:", str(base_dir))
+st.write("DEBUG - Files found:", [p.name for p in base_dir.iterdir()])
 for filename in ["Fake.csv", "True.csv"]:
     file_path = base_dir / filename
 
