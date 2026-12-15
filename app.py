@@ -188,9 +188,8 @@ def read_news_file(file, filename):
     return df[["content", "label"]]
 
 
-    @st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False)
 def load_dataset(uploaded_data):
-
     from pathlib import Path
     from io import BytesIO
 
